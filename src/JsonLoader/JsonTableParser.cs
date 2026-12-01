@@ -7,14 +7,15 @@ namespace JsonLoader;
 
 public static class JsonTableParser
 {
-    public static Dictionary<string, ColumnData> ParseFile(
+    public static TableSchemaInfo ParseFile(
         string dataFilePath, 
         string? schemaDirectory = null)
     {
         if(!File.Exists(dataFilePath))
-            throw new FileNotFoundException(dataFilePath, schemaDirectory);
+            throw new FileNotFoundException($"Data file not found: {dataFilePath} ");
         
-        var overrides = LoadSchemaOverrides(dataFilePath, schemaDirectory);
+        var tableName = Path.GetFileNameWithoutExtension(dataFilePath);
+        var (primaryKey, overrides) = LoadTableSchema(dataFilePath, schemaDirectory);
         
         using var stream = File.OpenRead(dataFilePath);
         using var document = JsonDocument.Parse(stream);
@@ -42,36 +43,90 @@ public static class JsonTableParser
         }
 
         NormalizeValues(columns);
-        return columns;
+        ValidatePrimaryKey(tableName, primaryKey, columns);
+        return new TableSchemaInfo
+        {
+            TableName = tableName,
+            PrimaryKeyColumn = primaryKey,
+            Columns = columns,
+        };
+
     }
 
-    private static Dictionary<string, ColumnType> LoadSchemaOverrides(
+    private static (string PrimaryKey, Dictionary<string, ColumnType> Overrides) LoadTableSchema(
         string dataFilePath,
         string? schemaDirectory = null)
     {
-        var result = new Dictionary<string, ColumnType>(StringComparer.OrdinalIgnoreCase);
+        var overrides = new Dictionary<string, ColumnType>(StringComparer.OrdinalIgnoreCase);
         var baseDir = Path.GetDirectoryName(dataFilePath) ?? string.Empty;
         var targetSchemaDir = schemaDirectory ?? Path.Combine(baseDir, "Schemas");
         var schemaFilePath = Path.Combine(targetSchemaDir, Path.GetFileName(dataFilePath));
-        if (!File.Exists(schemaFilePath)) return result;
-
-        var jsonText = File.ReadAllText(schemaFilePath);
-        var rawMap = JsonSerializer.Deserialize<Dictionary<string, string>>(jsonText);
-        if (rawMap is null) return result;
-
-        foreach (var (colName, typeName) in rawMap)
+        if (!File.Exists(schemaFilePath))
         {
-            if (Enum.TryParse<ColumnType>(typeName, ignoreCase: true, out var parsedType) &&
-                parsedType != ColumnType.Unknown)
+            throw new  FileNotFoundException($"Schema file not found: {schemaFilePath} ");
+        }
+        var jsonText = File.ReadAllText(schemaFilePath);
+
+        var config = JsonSerializer.Deserialize<TableSchemaConfig>(jsonText, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        });
+        if (config is null || string.IsNullOrWhiteSpace(config.PrimaryKey))
+        {
+            throw new  InvalidOperationException("Schema config file contains no primary key");
+        }
+
+        if (config.Columns is not null)
+        {
+            foreach(var (colName, typeName)  in config.Columns)
             {
-                result[colName] = parsedType;
-            }
-            else
-            {
-                throw new InvalidOperationException($"Wrong schema type");
+                if (Enum.TryParse<ColumnType>(typeName, ignoreCase: true, out var parsedType) &&
+                    parsedType != ColumnType.Unknown)
+                {
+                    overrides[colName] = parsedType;
+                }
+                else
+                {
+                    throw new InvalidOperationException($"Wrong schema type");
+                }
             }
         }
-        return result;
+        return (config.PrimaryKey.Trim(), overrides);
+    }
+
+    private static void ValidatePrimaryKey(
+        string tableName, 
+        string primaryKey, 
+        Dictionary<string, ColumnData> columns)
+    {
+        if (!columns.TryGetValue(primaryKey, out var pkCol))
+        {
+            throw new InvalidOperationException(
+                $"Configured primaryKey '{primaryKey}' does not exist in table '{tableName}'. " +
+                $"Available columns: [{string.Join(", ", columns.Keys)}]");  
+        }
+
+        if (pkCol.Type is not (ColumnType.Integer or ColumnType.Text))
+        {
+            throw new InvalidOperationException(
+                $"Primary key column '{pkCol.Name}' in table '{tableName}' has unsupported key type '{pkCol.Type}'. " +
+                "Only Integer or Text columns can be used as a primary key.");
+        }
+
+        if (pkCol.IsNullable)
+        {
+            throw new InvalidOperationException($"Primary key column '{pkCol.Name}' in table '{tableName}' contains null values.");
+        }
+        var seenKeys = new HashSet<object>();
+        for (var i = 0; i < pkCol.Values.Count; i++)
+        {
+            var val = pkCol.Values[i] ?? throw new InvalidOperationException($"Primary key column '{pkCol.Name}' in table '{tableName}' has null at row [{i}].");;
+            if (!seenKeys.Add(val))
+            {
+                throw new InvalidOperationException($"Duplicate primary key value '{val}' found in column '{pkCol.Name}' of table '{tableName}' at row [{i}].");
+            }
+        }
+        
     }
 
     private static void ProcessRow(
