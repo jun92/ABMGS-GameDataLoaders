@@ -14,7 +14,7 @@ public sealed record TableCodeMetadata(
     IReadOnlyList<ColumnData> Columns
     );
 
-public class CSharpRecordGenerator
+public static class CSharpRecordGenerator
 {
     public static TableCodeMetadata BuildTableMetadata(
         TableSchemaInfo schemaInfo
@@ -114,7 +114,7 @@ public class CSharpRecordGenerator
                 propName += "Value";
             }
 
-            bool isPk = string.Equals(dbColName, table.KeyPropertyName, StringComparison.OrdinalIgnoreCase);
+            bool isPk = string.Equals(dbColName, table.KeyColumnName, StringComparison.OrdinalIgnoreCase);
             string csharpType;
             if (col.Type == ColumnType.Json)
             {
@@ -144,7 +144,7 @@ public class CSharpRecordGenerator
             }
 
             var defaultInitializer = GetDefaultInitializer(csharpType, col.IsNullable && !isPk);
-            sb.AppendLine($"{indent}    public {csharpType} {propName} {{ get; init; }} {defaultInitializer}");
+            sb.AppendLine($"{indent}    public {csharpType} {propName} {{ get; init; }}{defaultInitializer}");
             sb.AppendLine();
         }
 
@@ -182,7 +182,7 @@ public class CSharpRecordGenerator
 
         if (rootKind == JsonValueKind.Object)
         {
-            var nestedRecordName = $"{parentClassName}.{propName}";
+            var nestedRecordName = $"{parentClassName}{propName}";
             var nestedCode = BuildNestedRecordFromJsonObjects(nestedRecordName, nonNullJsonStrings, indent);
             nestedRecords.Add(nestedCode);
             return nestedRecordName;
@@ -211,9 +211,9 @@ public class CSharpRecordGenerator
                     JsonValueKind.Number => arrayElements.All(e => e.TryGetInt64(out _))
                         ? "List<long>"
                         : "List<double>",
-                    JsonValueKind.Object => BuildNestedArrayObjectRecord($"{parentClassName}.{propName}", arrayElements,
+                    JsonValueKind.Object => BuildNestedArrayObjectRecord($"{parentClassName}{propName}", arrayElements,
                         nestedRecords, indent),
-                    _ => "List<JsonElement"
+                    _ => "List<JsonElement>"
                 };
             }
             finally
@@ -352,7 +352,7 @@ public class CSharpRecordGenerator
             ColumnType.Float => "float",
             ColumnType.Double => "double",
             ColumnType.Text => "string",
-            ColumnType.Json => "jsonDocument",
+            ColumnType.Json => "JsonDocument",
             _ => "string"
         };
         var isNullable = isNullableOverride ?? col.IsNullable;

@@ -16,13 +16,10 @@ public sealed class JsonDataLoaderWorker(
     {
         try
         {
-            //var sourceDir = Path.GetFullPath(options.Value.DataSourcePath);
-            
             var opts = options.Value;
             var sourceDir = Path.GetFullPath(opts.DataSourcePath);
             var schemaDir = !string.IsNullOrWhiteSpace(opts.SchemaPath) ? Path.GetFullPath(opts.SchemaPath) : null;
             var codeOutputDir = !string.IsNullOrWhiteSpace(opts.CodeOutputPath) ? Path.GetFullPath(opts.CodeOutputPath) : null;
-            
             
             logger.LogInformation("Starting JSON Data Loader. DataSourcePath: {SourceDir}", sourceDir);
 
@@ -50,9 +47,6 @@ public sealed class JsonDataLoaderWorker(
                 var tableName = Path.GetFileNameWithoutExtension(filePath).ToLowerInvariant();
                 logger.LogInformation("Processing file '{FileName}' -> target table '{TableName}'",
                     Path.GetFileName(filePath), tableName);
-
-                // var columns = JsonTableParser.ParseFile(filePath);
-                // await loader.SyncAndLoadAsync(tableName, columns, stoppingToken);
                 
                 var schemaInfo = JsonTableParser.ParseFile(filePath,schemaDir);
                 await loader.SyncAndLoadAsync(tableName, schemaInfo.Columns, stoppingToken);
@@ -62,7 +56,7 @@ public sealed class JsonDataLoaderWorker(
                     tableMetadatas.Add(metadata);
                     var entityCode = CSharpRecordGenerator.GenerateEntityFileContent(
                         metadata,
-                        opts.CodeNameSpace);
+                        opts.CodeNamespace);
                     var entityFilePath = Path.Combine(codeOutputDir, $"{metadata.ClassName}.g.cs");
                     await File.WriteAllTextAsync(entityFilePath, entityCode, stoppingToken);
                     logger.LogInformation("Generated C# record: {FilePath} (PK: {PrimaryKey})",entityFilePath, metadata.KeyColumnName);
@@ -73,7 +67,7 @@ public sealed class JsonDataLoaderWorker(
             {
                 var contextCode = CSharpRecordGenerator.GenerateContextFileContent(
                     tableMetadatas,
-                    opts.CodeNameSpace,
+                    opts.CodeNamespace,
                     opts.ContextClassName);
                 var contextFilePath = Path.Combine(codeOutputDir, $"{opts.ContextClassName}.g.cs");
                 await File.WriteAllTextAsync(contextFilePath, contextCode, stoppingToken);

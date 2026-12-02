@@ -120,7 +120,7 @@ public static class JsonTableParser
         var seenKeys = new HashSet<object>();
         for (var i = 0; i < pkCol.Values.Count; i++)
         {
-            var val = pkCol.Values[i] ?? throw new InvalidOperationException($"Primary key column '{pkCol.Name}' in table '{tableName}' has null at row [{i}].");;
+            var val = pkCol.Values[i] ?? throw new InvalidOperationException($"Primary key column '{pkCol.Name}' in table '{tableName}' has null at row [{i}].");
             if (!seenKeys.Add(val))
             {
                 throw new InvalidOperationException($"Duplicate primary key value '{val}' found in column '{pkCol.Name}' of table '{tableName}' at row [{i}].");
