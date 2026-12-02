@@ -9,15 +9,24 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Configuration.AddUserSecrets<Program>(optional: true);
 builder.Services.Configure<LoaderOptions>(
     builder.Configuration.GetSection(LoaderOptions.SectionName));
-var connectionString = builder.Configuration.GetConnectionString("Postgres");
-if (string.IsNullOrWhiteSpace(connectionString))
+
+var loaderOptions = builder.Configuration
+    .GetSection(LoaderOptions.SectionName)
+    .Get<LoaderOptions>() ?? new LoaderOptions();
+
+if (!loaderOptions.CodeOnly)
 {
-    throw new InvalidOperationException(
-        "Connection string 'Postgres' not found. Set it via User Secrets: " +
-        "dotnet user-secrets set \"ConnectionStrings:Postgres\" \"Host=...\"");
+    var connectionString = builder.Configuration.GetConnectionString("Postgres");
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException(
+            "Connection string 'Postgres' not found. Set it via User Secrets: " +
+            "dotnet user-secrets set \"ConnectionStrings:Postgres\" \"Host=...\"");
+    }
+
+    builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
 }
 
-builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
 builder.Services.AddHostedService<JsonDataLoaderWorker>();
 
 using var host = builder.Build();

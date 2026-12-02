@@ -7,10 +7,10 @@ using Npgsql;
 namespace JsonLoader;
 
 public sealed class JsonDataLoaderWorker(
-    NpgsqlDataSource dataSource,
     IOptions<LoaderOptions> options,
     IHostApplicationLifetime appLifetime,
-    ILogger<JsonDataLoaderWorker> logger) : BackgroundService
+    ILogger<JsonDataLoaderWorker> logger,
+    NpgsqlDataSource? dataSource = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -21,7 +21,13 @@ public sealed class JsonDataLoaderWorker(
             var schemaDir = !string.IsNullOrWhiteSpace(opts.SchemaPath) ? Path.GetFullPath(opts.SchemaPath) : null;
             var codeOutputDir = !string.IsNullOrWhiteSpace(opts.CodeOutputPath) ? Path.GetFullPath(opts.CodeOutputPath) : null;
             
-            logger.LogInformation("Starting JSON Data Loader. DataSourcePath: {SourceDir}", sourceDir);
+            logger.LogInformation("Starting JSON Data Loader. DataSourcePath: {SourceDir}, CodeOnly: {CodeOnly}",
+                sourceDir, opts.CodeOnly);
+
+            if (opts.CodeOnly && codeOutputDir is null)
+            {
+                throw new InvalidOperationException("CodeOutputPath must be specified when CodeOnly is true.");
+            }
 
             if (!Directory.Exists(sourceDir))
             {
@@ -37,7 +43,15 @@ public sealed class JsonDataLoaderWorker(
             var jsonFiles = Directory.GetFiles(sourceDir, "*.json", SearchOption.TopDirectoryOnly);
             logger.LogInformation("Found {Count} JSON file(s) to process.", jsonFiles.Length);
 
-            var loader = new PostgresTableLoader(dataSource, "game_data", RemovedColumnPolicy.DropNotNull);
+            PostgresTableLoader? loader = null;
+            if (!opts.CodeOnly)
+            {
+                if (dataSource is null)
+                {
+                    throw new InvalidOperationException("NpgsqlDataSource is required when CodeOnly is false.");
+                }
+                loader = new PostgresTableLoader(dataSource, "game_data", RemovedColumnPolicy.DropNotNull);
+            }
             var tableMetadatas = new List<TableCodeMetadata>();
             
             foreach (var filePath in jsonFiles)
@@ -48,8 +62,11 @@ public sealed class JsonDataLoaderWorker(
                 logger.LogInformation("Processing file '{FileName}' -> target table '{TableName}'",
                     Path.GetFileName(filePath), tableName);
                 
-                var schemaInfo = JsonTableParser.ParseFile(filePath,schemaDir);
-                await loader.SyncAndLoadAsync(tableName, schemaInfo.Columns, stoppingToken);
+                var schemaInfo = JsonTableParser.ParseFile(filePath, schemaDir);
+                if (loader is not null)
+                {
+                    await loader.SyncAndLoadAsync(tableName, schemaInfo.Columns, stoppingToken);
+                }
                 if(codeOutputDir is not null)
                 {
                     var metadata = CSharpRecordGenerator.BuildTableMetadata(schemaInfo);

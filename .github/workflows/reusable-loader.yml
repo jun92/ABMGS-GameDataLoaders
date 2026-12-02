@@ -27,6 +27,16 @@ on:
         type: string
         required: false
         default: "AppGameDataContext"
+      code_only:
+        description: "Skip PostgreSQL sync/load and only generate C# record files (no DB access required)"
+        type: boolean
+        required: false
+        default: false
+      runs_on:
+        description: "Runner label (e.g. ubuntu-latest for code_only, self-hosted for internal VPC DB access)"
+        type: string
+        required: false
+        default: "ubuntu-latest"
       release_tag:
         description: "Optional GitHub Release tag (e.g. v1.0.0) to download prebuilt DLL instead of building from source"
         type: string
@@ -54,8 +64,8 @@ on:
         default: "11.0.x"
     secrets:
       postgres_connection_string:
-        description: "PostgreSQL connection string (ConnectionStrings:Postgres)"
-        required: true
+        description: "PostgreSQL connection string (required unless code_only is true)"
+        required: false
       loader_repo_token:
         description: "Optional token with read access to jun92/ABMGS-GameDataLoaders (required only if the repo is private)"
         required: false
@@ -70,11 +80,26 @@ permissions:
 jobs:
   load:
     name: Load Game Data & Generate C# Records
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}
     outputs:
       artifact_name: ${{ (inputs.upload_generated_code && inputs.code_output_path != '') && inputs.generated_code_artifact_name || '' }}
 
     steps:
+      - name: Validate inputs
+        env:
+          CODE_ONLY: ${{ inputs.code_only }}
+          CODE_OUTPUT_PATH: ${{ inputs.code_output_path }}
+          HAS_PG_CONN: ${{ secrets.postgres_connection_string != '' }}
+        run: |
+          if [ "$CODE_ONLY" = "true" ] && [ -z "$CODE_OUTPUT_PATH" ]; then
+            echo "::error::code_output_path must be set when code_only is true."
+            exit 1
+          fi
+          if [ "$CODE_ONLY" != "true" ] && [ "$HAS_PG_CONN" != "true" ]; then
+            echo "::error::secrets.postgres_connection_string is required when code_only is false."
+            exit 1
+          fi
+
       - name: Checkout caller repository
         uses: actions/checkout@v4
 
@@ -117,6 +142,7 @@ jobs:
       - name: Run JsonLoader
         env:
           ConnectionStrings__Postgres: ${{ secrets.postgres_connection_string }}
+          LoaderOptions__CodeOnly: ${{ inputs.code_only }}
           LoaderOptions__DataSourcePath: ${{ inputs.data_source_path }}
           LoaderOptions__SchemaPath: ${{ inputs.schema_path }}
           LoaderOptions__CodeOutputPath: ${{ inputs.code_output_path }}
