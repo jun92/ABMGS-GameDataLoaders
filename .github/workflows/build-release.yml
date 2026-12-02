@@ -1,0 +1,106 @@
+name: Build & Release JsonLoader
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - ".github/workflows/build-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Portable Package (DLL + Launcher Scripts)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Publish framework-dependent DLL
+        run: |
+          dotnet publish src/JsonLoader/JsonLoader.csproj \
+            -c Release \
+            -p:UseAppHost=false \
+            -o dist/JsonLoader
+
+      - name: Create cross-platform launcher scripts
+        run: |
+          cat << 'EOF' > dist/JsonLoader/json-loader.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          exec dotnet "$SCRIPT_DIR/JsonLoader.dll" "$@"
+          EOF
+          chmod +x dist/JsonLoader/json-loader.sh
+
+          printf '@echo off\r\ndotnet "%%~dp0JsonLoader.dll" %%*\r\n' > dist/JsonLoader/json-loader.bat
+
+          cat << 'EOF' > dist/JsonLoader/json-loader.ps1
+          #!/usr/bin/env pwsh
+          & dotnet (Join-Path $PSScriptRoot "JsonLoader.dll") @args
+          exit $LASTEXITCODE
+          EOF
+
+      - name: Archive packages and generate checksums
+        run: |
+          mkdir -p artifacts
+          (cd dist && zip -r ../artifacts/JsonLoader-portable.zip JsonLoader)
+          tar -czf artifacts/JsonLoader-portable.tar.gz -C dist JsonLoader
+          (cd artifacts && sha256sum JsonLoader-portable.zip JsonLoader-portable.tar.gz > SHA256SUMS.txt)
+          ls -lh artifacts
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: JsonLoader-portable
+          path: |
+            artifacts/JsonLoader-portable.zip
+            artifacts/JsonLoader-portable.tar.gz
+            artifacts/SHA256SUMS.txt
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: JsonLoader-portable
+          path: artifacts
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              artifacts/JsonLoader-portable.zip \
+              artifacts/JsonLoader-portable.tar.gz \
+              artifacts/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              artifacts/JsonLoader-portable.zip \
+              artifacts/JsonLoader-portable.tar.gz \
+              artifacts/SHA256SUMS.txt \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes
+          fi

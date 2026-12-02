@@ -1,0 +1,135 @@
+name: Reusable JsonLoader Workflow
+
+on:
+  workflow_call:
+    inputs:
+      data_source_path:
+        description: "Path to the directory containing JSON data files (relative to caller repo root)"
+        type: string
+        required: true
+      schema_path:
+        description: "Optional path to schema directory (defaults to <data_source_path>/Schemas)"
+        type: string
+        required: false
+        default: ""
+      code_output_path:
+        description: "Output directory for generated .g.cs files (empty string disables code generation)"
+        type: string
+        required: false
+        default: "Generated"
+      code_namespace:
+        description: "C# namespace for generated records and GameDataContext"
+        type: string
+        required: false
+        default: "SyncnetPlatform.GameData.Entities"
+      context_class_name:
+        description: "Class name for generated GameDataContext"
+        type: string
+        required: false
+        default: "AppGameDataContext"
+      release_tag:
+        description: "Optional GitHub Release tag (e.g. v1.0.0) to download prebuilt DLL instead of building from source"
+        type: string
+        required: false
+        default: ""
+      loader_ref:
+        description: "Branch, tag, or SHA of ABMGS-GameDataLoaders to build when release_tag is not set"
+        type: string
+        required: false
+        default: "main"
+      upload_generated_code:
+        description: "Upload generated .g.cs files as a workflow artifact"
+        type: boolean
+        required: false
+        default: true
+      generated_code_artifact_name:
+        description: "Artifact name for uploaded generated .g.cs files"
+        type: string
+        required: false
+        default: "generated-game-data-code"
+      dotnet_version:
+        description: ".NET SDK / runtime version to install"
+        type: string
+        required: false
+        default: "11.0.x"
+    secrets:
+      postgres_connection_string:
+        description: "PostgreSQL connection string (ConnectionStrings:Postgres)"
+        required: true
+      loader_repo_token:
+        description: "Optional token with read access to jun92/ABMGS-GameDataLoaders (required only if the repo is private)"
+        required: false
+    outputs:
+      artifact_name:
+        description: "Artifact name containing the generated .g.cs files"
+        value: ${{ jobs.load.outputs.artifact_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: Load Game Data & Generate C# Records
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_name: ${{ (inputs.upload_generated_code && inputs.code_output_path != '') && inputs.generated_code_artifact_name || '' }}
+
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ inputs.dotnet_version }}
+
+      - name: Download prebuilt JsonLoader from Release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.loader_repo_token || github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir -p .json-loader-pkg
+          gh release download "$RELEASE_TAG" \
+            --repo jun92/ABMGS-GameDataLoaders \
+            --pattern "JsonLoader-portable.tar.gz" \
+            --dir .json-loader-pkg
+          tar -xzf .json-loader-pkg/JsonLoader-portable.tar.gz -C .json-loader-pkg
+          mv .json-loader-pkg/JsonLoader .json-loader
+
+      - name: Checkout JsonLoader source
+        if: inputs.release_tag == ''
+        uses: actions/checkout@v4
+        with:
+          repository: jun92/ABMGS-GameDataLoaders
+          ref: ${{ inputs.loader_ref }}
+          path: .json-loader-src
+          token: ${{ secrets.loader_repo_token || github.token }}
+
+      - name: Publish JsonLoader from source
+        if: inputs.release_tag == ''
+        run: |
+          dotnet publish .json-loader-src/src/JsonLoader/JsonLoader.csproj \
+            -c Release \
+            -p:UseAppHost=false \
+            -o .json-loader
+
+      - name: Run JsonLoader
+        env:
+          ConnectionStrings__Postgres: ${{ secrets.postgres_connection_string }}
+          LoaderOptions__DataSourcePath: ${{ inputs.data_source_path }}
+          LoaderOptions__SchemaPath: ${{ inputs.schema_path }}
+          LoaderOptions__CodeOutputPath: ${{ inputs.code_output_path }}
+          LoaderOptions__CodeNameSpace: ${{ inputs.code_namespace }}
+          LoaderOptions__ContextClassName: ${{ inputs.context_class_name }}
+        run: |
+          dotnet .json-loader/JsonLoader.dll
+
+      - name: Upload generated C# files
+        if: inputs.upload_generated_code && inputs.code_output_path != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.generated_code_artifact_name }}
+          path: ${{ inputs.code_output_path }}/**/*.g.cs
+          if-no-files-found: error
+          retention-days: 7
