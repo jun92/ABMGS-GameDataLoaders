@@ -6,7 +6,7 @@ using Npgsql;
 
 namespace JsonLoader;
 
-public sealed class JsonDataLoaderWorker(
+public sealed partial class JsonDataLoaderWorker(
     IOptions<LoaderOptions> options,
     IHostApplicationLifetime appLifetime,
     ILogger<JsonDataLoaderWorker> logger,
@@ -21,8 +21,7 @@ public sealed class JsonDataLoaderWorker(
             var schemaDir = !string.IsNullOrWhiteSpace(opts.SchemaPath) ? Path.GetFullPath(opts.SchemaPath) : null;
             var codeOutputDir = !string.IsNullOrWhiteSpace(opts.CodeOutputPath) ? Path.GetFullPath(opts.CodeOutputPath) : null;
             
-            logger.LogInformation("Starting JSON Data Loader. DataSourcePath: {SourceDir}, CodeOnly: {CodeOnly}",
-                sourceDir, opts.CodeOnly);
+            LogStartingJsonDataLoader(sourceDir, opts.CodeOnly);
 
             if (opts.CodeOnly && codeOutputDir is null)
             {
@@ -31,7 +30,7 @@ public sealed class JsonDataLoaderWorker(
 
             if (!Directory.Exists(sourceDir))
             {
-                logger.LogWarning("Data source directory does not exist: {SourceDir}", sourceDir);
+                LogDataSourceDirectoryDoesNotExistSourcedir(sourceDir);
                 return;
             }
 
@@ -41,7 +40,7 @@ public sealed class JsonDataLoaderWorker(
             }
 
             var jsonFiles = Directory.GetFiles(sourceDir, "*.json", SearchOption.TopDirectoryOnly);
-            logger.LogInformation("Found {Count} JSON file(s) to process.", jsonFiles.Length);
+            LogFoundCountJsonFileSToProcess(jsonFiles.Length);
 
             PostgresTableLoader? loader = null;
             if (!opts.CodeOnly)
@@ -59,8 +58,7 @@ public sealed class JsonDataLoaderWorker(
                 stoppingToken.ThrowIfCancellationRequested();
 
                 var tableName = Path.GetFileNameWithoutExtension(filePath).ToLowerInvariant();
-                logger.LogInformation("Processing file '{FileName}' -> target table '{TableName}'",
-                    Path.GetFileName(filePath), tableName);
+                LogProcessingFileFilenameTargetTableTablename(Path.GetFileName(filePath), tableName);
                 
                 var schemaInfo = JsonTableParser.ParseFile(filePath, schemaDir);
                 if (loader is not null)
@@ -76,7 +74,7 @@ public sealed class JsonDataLoaderWorker(
                         opts.CodeNamespace);
                     var entityFilePath = Path.Combine(codeOutputDir, $"{metadata.ClassName}.g.cs");
                     await File.WriteAllTextAsync(entityFilePath, entityCode, stoppingToken);
-                    logger.LogInformation("Generated C# record: {FilePath} (PK: {PrimaryKey})",entityFilePath, metadata.KeyColumnName);
+                    LogGeneratedCRecordFilepathPkPrimarykey(entityFilePath, metadata.KeyColumnName);
                 }
             }
 
@@ -88,18 +86,18 @@ public sealed class JsonDataLoaderWorker(
                     opts.ContextClassName);
                 var contextFilePath = Path.Combine(codeOutputDir, $"{opts.ContextClassName}.g.cs");
                 await File.WriteAllTextAsync(contextFilePath, contextCode, stoppingToken);
-                logger.LogInformation("Generated GameDataContext: {FilePath}", contextFilePath);
+                LogGeneratedGamedatacontextFilepath(contextFilePath);
             }
 
-            logger.LogInformation("JSON Data Loader completed successfully.");
+            LogJsonDataLoaderCompletedSuccessfully();
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            logger.LogWarning("JSON Data Loader was cancelled.");
+            LogJsonDataLoaderWasCancelled();
         }
         catch (Exception ex)
         {
-            logger.LogCritical(ex, "An unhandled error occurred while loading JSON data.");
+            LogAnUnhandledErrorOccurredWhileLoadingJsonData(ex);
             Environment.ExitCode = 1;
         }
         finally
@@ -107,4 +105,31 @@ public sealed class JsonDataLoaderWorker(
             appLifetime.StopApplication();
         }
     }
+
+    [LoggerMessage(LogLevel.Information, "Starting JSON Data Loader. DataSourcePath: {SourceDir}, CodeOnly: {CodeOnly}")]
+    partial void LogStartingJsonDataLoader(string sourceDir, bool codeOnly);
+
+    [LoggerMessage(LogLevel.Warning, "Data source directory does not exist: {SourceDir}")]
+    partial void LogDataSourceDirectoryDoesNotExistSourcedir(string sourceDir);
+
+    [LoggerMessage(LogLevel.Information, "Found {Count} JSON file(s) to process")]
+    partial void LogFoundCountJsonFileSToProcess(int count);
+
+    [LoggerMessage(LogLevel.Information, "Processing file '{FileName}' -> target table '{TableName}'")]
+    partial void LogProcessingFileFilenameTargetTableTablename(string fileName, string tableName);
+
+    [LoggerMessage(LogLevel.Information, "Generated C# record: {FilePath} (PK: {PrimaryKey})")]
+    partial void LogGeneratedCRecordFilepathPkPrimarykey(string filePath, string primaryKey);
+
+    [LoggerMessage(LogLevel.Information, "Generated GameDataContext: {FilePath}")]
+    partial void LogGeneratedGamedatacontextFilepath(string filePath);
+
+    [LoggerMessage(LogLevel.Information, "JSON Data Loader completed successfully")]
+    partial void LogJsonDataLoaderCompletedSuccessfully();
+
+    [LoggerMessage(LogLevel.Warning, "JSON Data Loader was cancelled")]
+    partial void LogJsonDataLoaderWasCancelled();
+
+    [LoggerMessage(LogLevel.Critical, "An unhandled error occurred while loading JSON data")]
+    partial void LogAnUnhandledErrorOccurredWhileLoadingJsonData(Exception exception);
 }
