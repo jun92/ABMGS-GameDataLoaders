@@ -44,11 +44,16 @@ public static class JsonTableParser
 
         NormalizeValues(columns);
         ValidatePrimaryKey(tableName, primaryKey, columns);
+        var schemaFingerprint = TableFingerprintCalculator.ComputeSchemaFingerprint(
+            tableName, primaryKey, columns);
+        var contentHash = TableFingerprintCalculator.ComputeContentHash(columns);
         return new TableSchemaInfo
         {
             TableName = tableName,
             PrimaryKeyColumn = primaryKey,
             Columns = columns,
+            SchemaFingerprint = schemaFingerprint,
+            ContentHash = contentHash,
         };
 
     }
