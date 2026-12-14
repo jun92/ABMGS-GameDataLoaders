@@ -39,54 +39,79 @@ public sealed partial class JsonDataLoaderWorker(
                 Directory.CreateDirectory(codeOutputDir);
             }
 
-            var jsonFiles = Directory.GetFiles(sourceDir, "*.json", SearchOption.TopDirectoryOnly);
-            LogFoundCountJsonFileSToProcess(jsonFiles.Length);
 
-            PostgresTableLoader? loader = null;
+            var jsonFiles = Directory.GetFiles(sourceDir, "*.json", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            
+            LogFoundCountJsonFileSToProcess(jsonFiles.Length);
+            
+            // Phase 1: Parse and validate all JSON files before touching the DB
+            var parsedTables = new List<TableSchemaInfo>(jsonFiles.Length);
+            foreach (var filePath in jsonFiles)
+            {
+                stoppingToken.ThrowIfCancellationRequested();
+                var tableName = Path.GetFileNameWithoutExtension(filePath).ToLowerInvariant();
+                logger.LogInformation("Parsing file '{FileName}' -> target table '{Tablename}'", Path.GetFileName(filePath), tableName);
+                var schemaInfo = JsonTableParser.ParseFile(filePath, schemaDir);
+                parsedTables.Add(schemaInfo);
+            }
+            // Phase 2: Sync all tables atomically in a single transaction (+ __sync_state + pg_notify)
             if (!opts.CodeOnly)
             {
                 if (dataSource is null)
                 {
                     throw new InvalidOperationException("NpgsqlDataSource is required when CodeOnly is false.");
                 }
-                loader = new PostgresTableLoader(dataSource, "game_data", RemovedColumnPolicy.DropNotNull);
-            }
-            var tableMetadatas = new List<TableCodeMetadata>();
-            
-            foreach (var filePath in jsonFiles)
-            {
-                stoppingToken.ThrowIfCancellationRequested();
 
-                var tableName = Path.GetFileNameWithoutExtension(filePath).ToLowerInvariant();
-                LogProcessingFileFilenameTargetTableTablename(Path.GetFileName(filePath), tableName);
+                var loader = new PostgresTableLoader(dataSource,
+                    opts.SchemaName,
+                    opts.RemovedColumnPolicy,
+                    opts.SyncStateTableName,
+                    opts.NotifyChannel,
+                    opts.AllowSchemaChanges);
                 
-                var schemaInfo = JsonTableParser.ParseFile(filePath, schemaDir);
-                if (loader is not null)
-                {
-                    await loader.SyncAndLoadAsync(tableName, schemaInfo.Columns, stoppingToken);
-                }
-                if(codeOutputDir is not null)
+                var result = await loader.SyncAllAsync(parsedTables, stoppingToken);
+                logger.LogInformation(
+                    "Database sync complete. Updated: [{Updated}], Skipped (unchanged): [{Skipped}], MaxVersion: {MaxVersion}",
+                    string.Join(", ", result.UpdatedTables),
+                    string.Join(", ", result.SkippedTables),
+                    result.MaxVersion);
+                
+
+            }
+            
+            
+            if(codeOutputDir is not null)
+            {
+                var tableMetadatas = new List<TableCodeMetadata>(parsedTables.Count);
+                foreach(var schemaInfo in parsedTables)
                 {
                     var metadata = CSharpRecordGenerator.BuildTableMetadata(schemaInfo);
                     tableMetadatas.Add(metadata);
                     var entityCode = CSharpRecordGenerator.GenerateEntityFileContent(
                         metadata,
-                        opts.CodeNamespace);
+                        opts.CodeNamespace,
+                        opts.SchemaName);
                     var entityFilePath = Path.Combine(codeOutputDir, $"{metadata.ClassName}.g.cs");
                     await File.WriteAllTextAsync(entityFilePath, entityCode, stoppingToken);
-                    LogGeneratedCRecordFilepathPkPrimarykey(entityFilePath, metadata.KeyColumnName);
+                    logger.LogInformation("Generated C# record: {FilePath} (PK: {PrimaryKey}, SchemaFp: {SchemaFp})",
+                        entityFilePath, 
+                        metadata.KeyColumnName, 
+                        metadata.SchemaFingerprint[..12]);
                 }
-            }
 
-            if (codeOutputDir is not null && tableMetadatas.Count > 0)
-            {
-                var contextCode = CSharpRecordGenerator.GenerateContextFileContent(
-                    tableMetadatas,
-                    opts.CodeNamespace,
-                    opts.ContextClassName);
-                var contextFilePath = Path.Combine(codeOutputDir, $"{opts.ContextClassName}.g.cs");
-                await File.WriteAllTextAsync(contextFilePath, contextCode, stoppingToken);
-                LogGeneratedGamedatacontextFilepath(contextFilePath);
+                if (tableMetadatas.Count > 0)
+                {
+                    var contextCode = CSharpRecordGenerator.GenerateContextFileContent(
+                        tableMetadatas,
+                        opts.CodeNamespace,
+                        opts.ContextClassName);
+                    var contextFilePath = Path.Combine(codeOutputDir, $"{opts.ContextClassName}.g.cs");
+                    await File.WriteAllTextAsync(contextFilePath, contextCode, stoppingToken);
+                    logger.LogInformation("Generated GameDataContext: {FilePath}", contextFilePath);
+                }
+            
             }
 
             LogJsonDataLoaderCompletedSuccessfully();
