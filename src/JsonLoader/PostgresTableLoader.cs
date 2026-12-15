@@ -1,7 +1,5 @@
 
 using System.Data;
-using System.Reflection.Metadata.Ecma335;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Npgsql;
@@ -143,7 +141,7 @@ public sealed partial class PostgresTableLoader(
             await tx.CommitAsync(ct);
             return new SyncBatchResult(updatedTables, skippedTables, maxVersion);
         }
-        catch (Exception e)
+        catch
         {
             await tx.RollbackAsync(ct);
             throw;
@@ -246,7 +244,7 @@ public sealed partial class PostgresTableLoader(
                        "version" bigint NOT NULL,
                        "schema_fingerprint" text NOT NULL,
                        "content_hash" text NOT NULL,
-                       "updated_at" timestampz NOT NULL DEFAULT now()
+                       "updated_at" timestamptz NOT NULL DEFAULT now()
                    );
                    """;
         await ExecuteNonQueryAsync(conn, tx, sql, ct);
@@ -291,14 +289,15 @@ public sealed partial class PostgresTableLoader(
                    DO UPDATE SET
                        "version" = {fullTable}."version" + 1,
                        "schema_fingerprint" = EXCLUDED."schema_fingerprint",
+                       "content_hash" = EXCLUDED."content_hash",
                        "updated_at" = now()
                    RETURNING "version";
                    """;
         await using var cmd = new NpgsqlCommand(sql, conn, tx);
         cmd.Parameters.AddWithValue("@tableName", tableName);
-        cmd.Parameters.AddWithValue("@schemaFingerprint", schemaFingerprint);
+        cmd.Parameters.AddWithValue("@schemaFp", schemaFingerprint);
         cmd.Parameters.AddWithValue("@contentHash", contentHash);
-        var result = await cmd.ExecuteNonQueryAsync(ct);
+        var result = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToInt64(result);
     }
 

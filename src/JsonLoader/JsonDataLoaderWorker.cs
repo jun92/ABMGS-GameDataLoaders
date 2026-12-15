@@ -52,7 +52,7 @@ public sealed partial class JsonDataLoaderWorker(
             {
                 stoppingToken.ThrowIfCancellationRequested();
                 var tableName = Path.GetFileNameWithoutExtension(filePath).ToLowerInvariant();
-                logger.LogInformation("Parsing file '{FileName}' -> target table '{Tablename}'", Path.GetFileName(filePath), tableName);
+                LogParsingFile(Path.GetFileName(filePath), tableName);
                 var schemaInfo = JsonTableParser.ParseFile(filePath, schemaDir);
                 parsedTables.Add(schemaInfo);
             }
@@ -72,8 +72,7 @@ public sealed partial class JsonDataLoaderWorker(
                     opts.AllowSchemaChanges);
                 
                 var result = await loader.SyncAllAsync(parsedTables, stoppingToken);
-                logger.LogInformation(
-                    "Database sync complete. Updated: [{Updated}], Skipped (unchanged): [{Skipped}], MaxVersion: {MaxVersion}",
+                LogDatabaseSyncComplete(
                     string.Join(", ", result.UpdatedTables),
                     string.Join(", ", result.SkippedTables),
                     result.MaxVersion);
@@ -95,10 +94,7 @@ public sealed partial class JsonDataLoaderWorker(
                         opts.SchemaName);
                     var entityFilePath = Path.Combine(codeOutputDir, $"{metadata.ClassName}.g.cs");
                     await File.WriteAllTextAsync(entityFilePath, entityCode, stoppingToken);
-                    logger.LogInformation("Generated C# record: {FilePath} (PK: {PrimaryKey}, SchemaFp: {SchemaFp})",
-                        entityFilePath, 
-                        metadata.KeyColumnName, 
-                        metadata.SchemaFingerprint[..12]);
+                    LogGeneratedCRecord(entityFilePath, metadata.KeyColumnName, metadata.SchemaFingerprint[..12]);
                 }
 
                 if (tableMetadatas.Count > 0)
@@ -109,7 +105,7 @@ public sealed partial class JsonDataLoaderWorker(
                         opts.ContextClassName);
                     var contextFilePath = Path.Combine(codeOutputDir, $"{opts.ContextClassName}.g.cs");
                     await File.WriteAllTextAsync(contextFilePath, contextCode, stoppingToken);
-                    logger.LogInformation("Generated GameDataContext: {FilePath}", contextFilePath);
+                    LogGeneratedGamedatacontextFilepath(contextFilePath);
                 }
             
             }
@@ -140,11 +136,14 @@ public sealed partial class JsonDataLoaderWorker(
     [LoggerMessage(LogLevel.Information, "Found {Count} JSON file(s) to process")]
     partial void LogFoundCountJsonFileSToProcess(int count);
 
-    [LoggerMessage(LogLevel.Information, "Processing file '{FileName}' -> target table '{TableName}'")]
-    partial void LogProcessingFileFilenameTargetTableTablename(string fileName, string tableName);
+    [LoggerMessage(LogLevel.Information, "Parsing file '{FileName}' -> target table '{TableName}'")]
+    partial void LogParsingFile(string fileName, string tableName);
 
-    [LoggerMessage(LogLevel.Information, "Generated C# record: {FilePath} (PK: {PrimaryKey})")]
-    partial void LogGeneratedCRecordFilepathPkPrimarykey(string filePath, string primaryKey);
+    [LoggerMessage(LogLevel.Information, "Database sync complete. Updated: [{Updated}], Skipped (unchanged): [{Skipped}], MaxVersion: {MaxVersion}")]
+    partial void LogDatabaseSyncComplete(string updated, string skipped, long maxVersion);
+
+    [LoggerMessage(LogLevel.Information, "Generated C# record: {FilePath} (PK: {PrimaryKey}, SchemaFp: {SchemaFp})")]
+    partial void LogGeneratedCRecord(string filePath, string primaryKey, string schemaFp);
 
     [LoggerMessage(LogLevel.Information, "Generated GameDataContext: {FilePath}")]
     partial void LogGeneratedGamedatacontextFilepath(string filePath);

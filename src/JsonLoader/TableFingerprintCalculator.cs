@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.Intrinsics.Arm;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -18,7 +17,7 @@ public static class TableFingerprintCalculator
         sb.Append("table:").Append(tableName.Trim().ToLowerInvariant()).Append('\n');
         sb.Append("pk: ").Append(primaryKeyColumn.Trim().ToLowerInvariant()).Append('\n');
 
-        foreach (var col in columns.Values.OrderBy(c => c.Name, StringComparer.InvariantCultureIgnoreCase))
+        foreach (var col in columns.Values.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
         {
             sb.Append("col: ").Append(col.Name.Trim().ToLowerInvariant()).Append('|')
                 .Append(col.Type).Append('|')
@@ -36,9 +35,9 @@ public static class TableFingerprintCalculator
     public static string ComputeContentHash(IReadOnlyDictionary<string, ColumnData> columns)
     {
         var orderedCols = columns.Values
-            .OrderBy(c => c.Name, StringComparer.InvariantCultureIgnoreCase)
+            .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var rowCount = orderedCols.Count;
+        var rowCount = orderedCols.Count > 0 ? orderedCols[0].Values.Count : 0;
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         
         void Append(string text) => hasher.AppendData(Encoding.UTF8.GetBytes(text));
