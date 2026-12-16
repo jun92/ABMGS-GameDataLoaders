@@ -27,6 +27,7 @@ if (!loaderOptions.CodeOnly)
     builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
 }
 
+builder.Services.AddSingleton<JsonDataLoaderRunner>();
 builder.Services.AddHostedService<JsonDataLoaderWorker>();
 
 using var host = builder.Build();

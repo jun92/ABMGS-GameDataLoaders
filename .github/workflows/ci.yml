@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  # Triggers on all branch pushes, including direct pushes and PR merges into main
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Build Solution
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore src/loaders.slnx
+
+      - name: Build solution
+        run: dotnet build src/loaders.slnx -c Release --no-restore
+
+  test:
+    name: Run Integration Tests
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Run tests
+        env:
+          ConnectionStrings__PostgresTest: ${{ secrets.POSTGRES_TEST_CONNECTION_STRING }}
+        run: dotnet test --solution src/loaders.slnx -c Release

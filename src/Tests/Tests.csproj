@@ -7,10 +7,15 @@
         <IsPackable>false</IsPackable>
         <OutputType>Exe</OutputType>
         <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+        <UserSecretsId>f482e7b1-5c9a-4d32-9b8e-1a6d0f7c3e45</UserSecretsId>
     </PropertyGroup>
 
     <ItemGroup>
         <Content Include="xunit.runner.json" CopyToOutputDirectory="IfDifferent"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\JsonLoader\JsonLoader.csproj" />
     </ItemGroup>
 
     <ItemGroup>
