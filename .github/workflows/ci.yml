@@ -50,6 +50,6 @@ jobs:
           dotnet-version: "11.0.x"
 
       - name: Run tests
-        env:
-          ConnectionStrings__PostgresTest: ${{ secrets.POSTGRES_TEST_CONNECTION_STRING }}
+        #env:
+        #  ConnectionStrings__PostgresTest: ${{ secrets.POSTGRES_TEST_CONNECTION_STRING }}
         run: dotnet test --solution src/loaders.slnx -c Release
