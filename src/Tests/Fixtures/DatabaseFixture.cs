@@ -7,9 +7,9 @@ public class DatabaseFixture : IAsyncLifetime
 {
     private PostgreSqlContainer? _postgresContainer;
     public string ConnectionString;
-    public ValueTask InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
-        return ValueTask.CompletedTask;
+        await InitializePostgresTestContainer();
     }
     public async ValueTask DisposeAsync()
     {
